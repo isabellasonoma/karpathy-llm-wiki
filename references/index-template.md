@@ -1,5 +1,7 @@
 # Knowledge Base Index
 
+Start with the [Overview](overview.md).
+
 ## {topic-name}
 
 {One-line description of this topic.}

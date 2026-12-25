@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import subprocess
 import sys
 import tempfile
@@ -309,11 +311,10 @@ class EvidenceErrorTest(WikiTestCase):
         super().setUp()
         make_wiki(self.root)
 
-    def test_archive_page_without_raw_is_legitimate(self):
+    def test_archive_page_without_raw_is_not_an_evidence_error(self):
         (self.root / "wiki" / "ai-research" / "old-answer.md").write_text(ARCHIVE_ARTICLE)
         result = run_checker(self.root)
-        self.assertNotIn("999K", result.stdout)
-        self.assertNotIn("old-answer", result.stdout)
+        self.assertNotIn("no Raw field", result.stdout)
 
     def test_ordinary_article_without_raw_is_an_evidence_error(self):
         (self.root / "wiki" / "ai-research" / "no-raw.md").write_text(NO_RAW_ARTICLE)
@@ -759,6 +760,85 @@ class RawInventoryTest(WikiTestCase):
         result = run_checker(self.root)
         self.assertNotIn("raw/misc/notes.md", result.stdout)
         self.assertIn("raw/other/notes.md", result.stdout)
+
+
+class DerivedPageTest(WikiTestCase):
+    """Archive pages and wiki/overview.md are checked against the raws
+    behind the wiki articles they link to."""
+
+    def setUp(self):
+        super().setUp()
+        make_wiki(self.root)
+        self.topic = self.root / "wiki" / "ai-research"
+
+    def test_archive_value_absent_from_cited_raws_is_flagged(self):
+        (self.topic / "old-answer.md").write_text(ARCHIVE_ARTICLE)
+        result = run_checker(self.root, "wiki/ai-research/old-answer.md")
+        self.assertIn("999K", result.stdout)
+        self.assertIn("totally made up quote here", result.stdout)
+
+    def test_archive_value_present_in_cited_raws_passes(self):
+        page = (
+            "# Answer\n\n> Sources: [Ghostty](ghostty.md)\n> Archived: 2026-07-01\n\n"
+            "Ghostty had 42K stars and 10,000 daily users.\n"
+        )
+        (self.topic / "answer.md").write_text(page)
+        result = run_checker(self.root, "wiki/ai-research/answer.md")
+        self.assertIn("0 fidelity suspect(s), 0 evidence error(s)", result.stdout)
+
+    def test_overview_follows_body_links(self):
+        page = (
+            "# Overview\n\n> Updated: 2026-07-01\n\n"
+            "[Ghostty](ai-research/ghostty.md) reached 42K stars, not 55K.\n"
+        )
+        (self.root / "wiki" / "overview.md").write_text(page)
+        result = run_checker(self.root, "wiki/overview.md")
+        self.assertIn("- 55K", result.stdout)
+        self.assertNotIn("- 42K", result.stdout)
+        self.assertIn("0 evidence error(s)", result.stdout)
+
+    def test_overview_in_topic_dir_is_an_ordinary_article(self):
+        page = "# Topic overview\n\nSee [Ghostty](ghostty.md) at 42K.\n"
+        (self.topic / "overview.md").write_text(page)
+        result = run_checker(self.root, "wiki/ai-research/overview.md")
+        self.assertIn("article has no Raw field", result.stdout)
+
+    def test_derived_page_without_wiki_links_is_an_evidence_error(self):
+        page = "# Answer\n\n> Sources: Memory\n> Archived: 2026-07-01\n\nValue 777K.\n"
+        (self.topic / "answer.md").write_text(page)
+        result = run_checker(self.root, "wiki/ai-research/answer.md")
+        self.assertIn("derived page links to no wiki articles", result.stdout)
+
+    def test_unresolvable_wiki_link_is_an_evidence_error(self):
+        page = (
+            "# Answer\n\n> Sources: [Ghostty](ghostty.md); [Gone](gone.md)\n"
+            "> Archived: 2026-07-01\n\nGhostty had 42K stars.\n"
+        )
+        (self.topic / "answer.md").write_text(page)
+        result = run_checker(self.root, "wiki/ai-research/answer.md")
+        self.assertIn("unresolvable wiki link: gone.md", result.stdout)
+
+    def test_archive_citing_archive_follows_through(self):
+        first = (
+            "# First\n\n> Sources: [Ghostty](ghostty.md)\n> Archived: 2026-07-01\n\n"
+            "Ghostty had 42K stars.\n"
+        )
+        second = (
+            "# Second\n\n> Sources: [First](first.md)\n> Archived: 2026-07-02\n\n"
+            "Still 42K stars, and 10,000 users.\n"
+        )
+        (self.topic / "first.md").write_text(first)
+        (self.topic / "second.md").write_text(second)
+        result = run_checker(self.root, "wiki/ai-research/second.md")
+        self.assertIn("0 fidelity suspect(s), 0 evidence error(s)", result.stdout)
+
+    def test_links_to_index_and_log_are_not_evidence(self):
+        page = (
+            "# Answer\n\n> Sources: [Index](../index.md)\n> Archived: 2026-07-01\n\nValue 777K.\n"
+        )
+        (self.topic / "answer.md").write_text(page)
+        result = run_checker(self.root, "wiki/ai-research/answer.md")
+        self.assertIn("derived page links to no wiki articles", result.stdout)
 
 
 if __name__ == "__main__":

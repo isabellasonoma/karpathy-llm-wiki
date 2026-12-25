@@ -17,13 +17,18 @@ Three layers, all under the user's project root:
 
 **raw/** — Immutable source material. You read, never modify. Organized by topic subdirectories (e.g., `raw/machine-learning/`).
 
-**wiki/** — Compiled knowledge articles. You have full ownership. Organized by topic subdirectories, one level only: `wiki/<topic>/<article>.md`. Contains two special files:
+**wiki/** — Compiled knowledge articles. You have full ownership. Organized by topic subdirectories, one level only: `wiki/<topic>/<article>.md`. Contains three special files:
 - `wiki/index.md` — Global index. One row per article, grouped by topic, with link + summary + Updated date.
 - `wiki/log.md` — Append-only operation log.
+- `wiki/overview.md` — The living synthesis: what the wiki as a whole currently says, measured against the purpose in WIKI.md. Created on the first ingest that produces an article.
 
-**SKILL.md** (this file) — Schema layer. Defines structure and workflow rules.
+**Schema** — two files. **SKILL.md** (this file) holds the defaults: structure, workflows, and the Grounding Invariant. **WIKI.md** at the project root is this wiki's own schema: its purpose, the questions it is meant to answer, and local conventions. You and the user evolve WIKI.md together (see Evolving WIKI.md); SKILL.md stays generic so the skill can be updated without losing the user's choices.
 
-Templates live in `references/` relative to this file. Read them when you need the exact format for raw files, articles, archive pages, or the index.
+Templates live in `references/` relative to this file. Read them when you need the exact format for raw files, articles, archive pages, the overview, WIKI.md, or the index.
+
+### Read WIKI.md first
+
+Before every Ingest, Query, or Lint, read `WIKI.md` if it exists. Where it conflicts with this file, WIKI.md wins — it records decisions the user made about their own wiki. One exception: WIKI.md can narrow or extend the Grounding Invariant (for example, adding forms of value to check) but a relaxation applies only if WIKI.md states it explicitly.
 
 ### Initialization
 
@@ -33,12 +38,17 @@ Triggers only on the first Ingest. Check whether `raw/` and `wiki/` exist. Creat
 - `wiki/` directory (with `.gitkeep`)
 - `wiki/index.md` — heading `# Knowledge Base Index`, empty body
 - `wiki/log.md` — heading `# Wiki Log`, empty body
+- `WIKI.md` at the project root, from `references/wiki-template.md`. Fill in Purpose and Key questions from whatever the user has already said about why they are building this wiki; leave the template's placeholders where you know nothing. If Purpose is still a placeholder, end the ingest summary with one question asking what the wiki is for.
 
 If Query or Lint cannot find the wiki structure, tell the user: "Run an ingest first to initialize the wiki." Do not auto-create.
 
 ## The Grounding Invariant
 
 Every load-bearing fact in wiki/ — numbers, dates, direct quotes — exists verbatim in the raw/ files linked by that article's Raw field. Compile *establishes* this invariant (locate before you write); lint *verifies* it (`scripts/check_evidence.py` greps the high-signal literals — suffixed or large numbers, decimals, ISO dates, longer quotes — in the linked raws; the compile-time locate-before-write rule covers the rest). Because raw/ is immutable, a verified article stays verified; the script re-checks the whole wiki in seconds, so there is no incremental state to maintain.
+
+**Derived pages** — archive pages and `wiki/overview.md` — have no Raw field. They are held to the same invariant one step removed: every load-bearing literal must exist in the raw files behind the wiki articles they link to. Write such a value only after finding it in a linked article; the script follows the links and checks.
+
+The invariant is about literals. Meaning can still drift — a paraphrase that overstates a hedge, or flips who claimed what. Compile guards against that by re-reading the raw passage before writing any sentence that characterizes a source's position; lint spot-checks it (see Judgment Reports).
 
 ---
 
@@ -72,6 +82,8 @@ After saving the raw file and before editing wiki/, search wiki/ with the source
 
 New, Update, and Disputed may be combined. No material is exclusive.
 
+If WIKI.md sets the ingest style to **discuss**, stop here: give the user the source's key takeaways (2–4 bullets), the disposition, and the pages you plan to create or change, and compile only after they respond. They may redirect emphasis. The default style, **auto**, compiles straight away and reports the takeaways afterwards (see Post-Ingest).
+
 ### Compile (wiki/)
 
 Determine where the new content belongs:
@@ -79,10 +91,11 @@ Determine where the new content belongs:
 - **Same core thesis as existing article** → Merge into that article. Add the new source to Sources/Raw. Update affected sections.
 - **New concept** → Create a new article in the most relevant topic directory. Name the file after the concept, not the raw file.
 - **Spans multiple topics** → Place in the most relevant directory. Add See Also cross-references to related articles elsewhere.
+- **Recurring entity** → A person, organization, product, place, or dataset now mentioned in three or more articles, or one WIKI.md lists as worth tracking, gets its own article named after the entity. It collects what the wiki knows about the entity, with its own Raw field, and the articles that mention it link to it. An entity article lives in the topic directory where the entity matters most.
 
 These are not mutually exclusive. A single source may warrant merging into one article while also creating a separate article for a distinct concept it introduces. In all cases, check for factual conflicts: if the new source contradicts existing content, mark the contested claims with a **Status: Disputed** block (see `references/article-template.md`). When the conflicting content lives in separate articles, mark both and cross-link them.
 
-**Source fidelity.** Every number, date, and direct quote must be located in the raw file (grep or read) *before* it is written; write the value exactly as found — if the source says 42K, write 42K, not 42,000. Derived values (sums, deltas, counts you computed) must show their components so each component is findable in raw. If you cannot locate a value, do not write its exact form; drop it or state it without precision.
+**Source fidelity.** Every number, date, and direct quote must be located in the raw file (grep or read) *before* it is written; write the value exactly as found — if the source says 42K, write 42K, not 42,000. Derived values (sums, deltas, counts you computed) must show their components so each component is findable in raw. If you cannot locate a value, do not write its exact form; drop it or state it without precision. Before writing a sentence that characterizes a source — what it claims, how strongly, about what scope — re-read the passage it rests on; keep hedges (may, in this sample, preliminary) that the source has.
 
 See `references/article-template.md` for article format. Key points:
 - Sources field: author, organization, or publication name + date, semicolon-separated.
@@ -95,11 +108,13 @@ After the primary article, check for ripple effects. Do not rely on the index al
 
 When the new source supersedes or contradicts an existing claim, keep the old claim for the record but mark it with a Status block (see `references/article-template.md`): **Outdated** when something newer replaces it, **Disputed** when sources disagree. Never silently rewrite history.
 
-Archive pages are never cascade-updated (they are point-in-time snapshots).
+Archive pages are never cascade-updated (they are point-in-time snapshots). Compiled answers (see Archiving) are ordinary articles and are cascade-updated like any other.
 
 ### Post-Ingest
 
 Update `wiki/index.md`: add or update entries for every touched article. When adding a new topic section, include a one-line description. The Updated date reflects when the article's knowledge content last changed, not the file system timestamp. See `references/index-template.md` for format.
+
+Update `wiki/overview.md` when the ingest changes what the wiki says about one of WIKI.md's Key questions, adds a topic, or opens a dispute that matters to the purpose; create it from `references/overview-template.md` if it does not exist, and add the line `Start with the [Overview](overview.md).` directly under the index heading. Do not touch it for routine detail. Every load-bearing value in the overview must appear in an article it links to (see Derived pages).
 
 Append to `wiki/log.md`:
 
@@ -118,6 +133,8 @@ Omit `- Updated:` lines when no cascade updates occur. For No material, log and 
 ```
 
 The exact no-material heading is the machine-readable inventory key; the Disposition line remains required for a complete human-readable log entry.
+
+Finish by telling the user, briefly: the source's key takeaways (2–4 bullets), the disposition, which pages were created or changed, and anything that now looks disputed or outdated.
 
 ### Research (multi-source ingest)
 
@@ -138,14 +155,20 @@ Search the wiki and answer questions. Examples of triggers:
 
 ### Steps
 
-1. Read `wiki/index.md` to locate candidate articles, then full-text search wiki/ with the topic's key terms *and their synonyms*. Never claim the wiki has no relevant content until both the index and the full-text search come back empty — and say that you searched.
+1. Read `wiki/overview.md` (if present) for the current picture and `wiki/index.md` to locate candidate articles, then full-text search wiki/ with the topic's key terms *and their synonyms*. Never claim the wiki has no relevant content until both the index and the full-text search come back empty — and say that you searched.
 2. Read the articles you found and synthesize an answer.
 3. Prefer wiki content over your own training knowledge. Cite sources with markdown links: `[Article Title](wiki/topic/article.md)` (project-root-relative paths for in-conversation citations; within wiki/ files, use paths relative to the current file).
 4. Output the answer in the conversation. Do not write files unless asked.
+5. If the answer is a synthesis the wiki does not yet hold — a comparison, a connection across topics, an answer to one of WIKI.md's Key questions — say so in one line and offer to save it (see Archiving). Answers that disappear into chat history are the main way a wiki stops compounding.
 
 ### Archiving
 
-When the user explicitly asks to archive or save the answer to the wiki:
+When the user explicitly asks to archive or save the answer to the wiki, choose between two forms and tell the user which you used:
+
+- **Snapshot (archive)** — the default. A record of what the wiki said on that day; never updated. Right for one-off questions and decisions taken at a point in time.
+- **Living (compile)** — when the user wants the answer kept current, or it is a comparison or synthesis that will matter as new sources arrive. Write it as an ordinary article (`references/article-template.md`), not an archive: its Raw field is the union of the Raw fields of the articles it draws on, so it meets the Grounding Invariant directly, and cascade updates maintain it from then on. Index it normally, without the `[Archived]` prefix, and log `## [YYYY-MM-DD] query | Compiled: <page title>`.
+
+For a snapshot:
 
 1. Write the answer as a new wiki page. See `references/archive-template.md`. When converting conversation citations to the archive page, rewrite project-root-relative paths (e.g., `wiki/topic/article.md`) to file-relative paths (e.g., `../topic/article.md` or `article.md` for same-directory).
    - Sources: markdown links to the wiki articles cited in the answer.
@@ -165,11 +188,13 @@ When the user explicitly asks to archive or save the answer to the wiki:
 
 Quality checks on the wiki. Three categories with different authority levels.
 
+**Scope.** Safe fixes and mechanical reports always cover the whole wiki — they are cheap. Judgment reports are the expensive part, so by default they cover only *recent* pages: articles whose Updated (or Archived) date is on or after the date of the last `lint` entry in `wiki/log.md`, plus the articles those link to or are linked from. With no earlier lint entry, or when the user asks for a full lint, cover everything. State which scope you used in the report.
+
 ### Safe Fixes (auto-fix)
 
 Fix these automatically:
 
-**Index consistency** — compare `wiki/index.md` against actual wiki/ files (excluding index.md and log.md):
+**Index consistency** — compare `wiki/index.md` against actual wiki/ files (excluding index.md, log.md, and the root overview.md, which the index links to from its opening line rather than from a topic table):
 - File exists but missing from index → add entry with `(no summary)` placeholder. For Updated, use the article's metadata Updated date if present (for archive pages, the Archived date); otherwise fall back to file's last modified date.
 - Index entry points to nonexistent file → mark as `[MISSING]` in the index. Do not delete the entry; let the user decide.
 - Index entry's Updated differs from the article's metadata Updated (or Archived, for archive pages) → update the index entry to match the article.
@@ -192,11 +217,11 @@ Fix these automatically:
 
 ### Mechanical Reports (no fixes)
 
-Run these mechanically with `python3 <skill-dir>/scripts/check_evidence.py <project-root>` (optionally followed by project-root-relative article paths to limit scope). Default scope is the whole wiki; the script is fast. Report findings; never auto-fix facts.
+Run these mechanically with `python3 <skill-dir>/scripts/check_evidence.py <project-root>` (Python 3.9 or newer, standard library only) (optionally followed by project-root-relative article paths to limit scope). Default scope is the whole wiki; the script is fast. Report findings; never auto-fix facts.
 
 **Source fidelity** — reported suspects are candidates, not verdicts: derived values and product names may appear. Judge each against the raw context and report only real mismatches.
 
-**Evidence errors** — articles the script cannot verify (missing Raw field, unresolvable Raw links, or Raw links escaping `raw/`). These always need a decision, not a fix from the script.
+**Evidence errors** — articles the script cannot verify (missing Raw field, unresolvable Raw links, or Raw links escaping `raw/`; for derived pages, links to wiki articles that do not resolve, or no wiki links at all). These always need a decision, not a fix from the script.
 
 **Unreferenced raw files** — files logged with a No material disposition are excluded; everything else is a genuine backlog reminder.
 
@@ -211,8 +236,11 @@ These rely on your judgment. Report findings without auto-fixing:
 - Malformed Status blocks (Outdated missing its date, or either block missing its explanation; format reference: `references/article-template.md`)
 - Orphan pages with no inbound links from other wiki articles
 - Missing cross-topic references
-- Concepts frequently mentioned but lacking a dedicated page
-- Archive pages whose cited source articles have been substantially updated since archival
+- Concepts or entities mentioned in three or more articles but lacking a dedicated page
+- Archive pages whose cited source articles have been substantially updated since archival — suggest re-running the query, or converting the page to a living compiled answer
+- `wiki/overview.md` out of step with the articles it summarizes, or silent on a Key question the wiki can now answer
+- **Claim spot-check** — for each in-scope article, pick its two or three most load-bearing claims, re-read the raw passages they rest on, and report any whose meaning has drifted: an overstated hedge, a narrowed or widened scope, a claim attributed to the wrong party. The script cannot see this; it only checks literals.
+- **Schema suggestions** — patterns that WIKI.md should record: a convention you keep applying that is not written down, a topic directory the Key questions ignore, a recurring user correction. Propose; do not edit (see Evolving WIKI.md).
 
 ### Post-Lint
 
@@ -224,10 +252,27 @@ Append to `wiki/log.md`:
 
 ---
 
+## Evolving WIKI.md
+
+WIKI.md is where the wiki's schema grows with use, as Karpathy describes: "you and the LLM co-evolve this over time as you figure out what works for your domain." Propose a change to it when:
+
+- the user corrects the same kind of thing twice (emphasis, naming, what counts as worth an article);
+- the user states a preference about how the wiki should work;
+- lint finds a schema suggestion;
+- the user's goals shift (a new question, a topic dropped).
+
+Show the exact lines you would add or change and edit only once the user agrees, unless they asked for the change outright. Keep WIKI.md short — rules and reasons, not history. After each change, append to `wiki/log.md`:
+
+```
+## [YYYY-MM-DD] schema | <one-line description of the change>
+```
+
+---
+
 ## Conventions
 
 - Standard markdown with relative links throughout.
 - wiki/ supports one level of topic subdirectories only. No deeper nesting.
 - Today's date for log entries, Collected dates, and Archived dates. Updated dates reflect when the article's knowledge content last changed. Published dates come from the source (use `Unknown` when unavailable).
 - Inside wiki/ files, all markdown links use paths relative to the current file. In conversation output, use project-root-relative paths (e.g., `wiki/topic/article.md`).
-- Ingest updates both `wiki/index.md` and `wiki/log.md` (a No material ingest updates only the log). Archive (from Query) updates both. Lint updates `wiki/log.md` (and `wiki/index.md` only when auto-fixing index entries). Plain queries do not write any files.
+- Ingest updates both `wiki/index.md` and `wiki/log.md` (a No material ingest updates only the log), and `wiki/overview.md` when the picture changes. Archive or compile (from Query) updates both. Lint updates `wiki/log.md` (and `wiki/index.md` only when auto-fixing index entries). Plain queries do not write any files. WIKI.md changes only with the user's agreement, and is logged as a `schema` entry.

@@ -15,6 +15,12 @@ Report-only; never modifies files. Three sweeps:
 3. Inventory — raw files that no article's Raw field references,
    excluding files whose ingest was logged as "no material".
 
+Derived pages — archive pages (header has Archived:) and the root
+wiki/overview.md — have no Raw field of their own. Their evidence is
+the raw files behind the wiki articles they link to (followed through
+other derived pages), so a number in a saved answer or the overview is
+held to the same invariant as the article it came from.
+
 Coverage boundary (closed candidate set, frozen): candidates are
 - quotes of 15+ characters (double-quoted spans and body blockquotes)
 - ISO dates (YYYY-MM-DD, YYYY-MM)
@@ -32,6 +38,8 @@ Defaults: project-root is the current directory; all wiki/**/*.md
 articles except index.md and log.md are checked. Article paths may be
 absolute or relative to the project root.
 """
+
+from __future__ import annotations
 
 import re
 import sys
@@ -59,6 +67,7 @@ FENCE_CLOSE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*$")
 WS_RE = re.compile(r"\s+")
 
 SKIP_FILES = {"index.md", "log.md"}
+OVERVIEW_FILE = "overview.md"
 
 
 @dataclass(frozen=True)
@@ -287,25 +296,100 @@ def source_content(path: Path) -> str:
     return normalize("\n".join(document.body))
 
 
-def check_article(article: Path, root: Path) -> tuple[list[str], list[str]]:
-    """Return (fidelity suspects, evidence errors) for one article."""
-    text = article.read_text(encoding="utf-8")
-    links = raw_links_of(text)
-    if not links:
-        if any(ARCHIVED_RE.match(line.strip()) for line in parse_document(text).header):
-            return [], []
-        return [], ["article has no Raw field"]
+def is_derived(article: Path, text: str, wiki_dir: Path) -> bool:
+    """Archive pages and the root overview carry no Raw field; their
+    evidence comes from the wiki articles they cite."""
+    if any(ARCHIVED_RE.match(line.strip()) for line in parse_document(text).header):
+        return True
+    try:
+        return article.resolve().relative_to(wiki_dir.resolve()).as_posix() == OVERVIEW_FILE
+    except ValueError:
+        return False
+
+
+def wiki_links_of(article: Path, text: str, wiki_dir: Path) -> tuple[list[Path], list[str]]:
+    """Wiki pages linked from a derived page (header and body, outside
+    code), resolved against the page. Returns (targets, unresolved)."""
+    document = parse_document(text)
+    lines = list(document.header) + list(document.body)
+    wiki_root = wiki_dir.resolve()
+    targets, unresolved = [], []
+    for line in lines:
+        for _, target in LINK_RE.findall(INLINE_CODE_RE.sub(" ", line)):
+            target = target.strip().split("#", 1)[0].split(" ", 1)[0]
+            if not target.endswith(".md") or "://" in target:
+                continue
+            path = (article.parent / target).resolve()
+            if not path.is_relative_to(wiki_root):
+                continue
+            rel = path.relative_to(wiki_root).as_posix()
+            if rel in SKIP_FILES:
+                continue
+            if path.is_file():
+                if path not in targets:
+                    targets.append(path)
+            elif target not in unresolved:
+                unresolved.append(target)
+    return targets, unresolved
+
+
+def resolve_raws(article: Path, text: str, root: Path) -> tuple[list[Path], list[str]]:
+    """Raw files that are evidence for an ordinary article, plus errors."""
     raw_root = (root / "raw").resolve()
-    raws = []
-    errors = []
-    for link in links:
+    raws, errors = [], []
+    for link in raw_links_of(text):
         target = (article.parent / link).resolve()
         if not target.is_relative_to(raw_root):
             errors.append(f"Raw link escapes raw/: {link}")
         elif not target.is_file():
             errors.append(f"unresolvable Raw link: {link}")
         else:
-            raws.append(source_content(target))
+            raws.append(target)
+    return raws, errors
+
+
+def derived_raws(article: Path, root: Path, seen: set[Path]) -> list[Path]:
+    """Raw files behind every wiki page a derived page links to,
+    following links through other derived pages. Errors in cited
+    articles are reported on those articles, not here."""
+    wiki_dir = root / "wiki"
+    raws: list[Path] = []
+    text = article.read_text(encoding="utf-8")
+    targets, _ = wiki_links_of(article, text, wiki_dir)
+    for target in targets:
+        if target in seen:
+            continue
+        seen.add(target)
+        target_text = target.read_text(encoding="utf-8")
+        if raw_links_of(target_text):
+            found, _ = resolve_raws(target, target_text, root)
+        elif is_derived(target, target_text, wiki_dir):
+            found = derived_raws(target, root, seen)
+        else:
+            found = []
+        for raw in found:
+            if raw not in raws:
+                raws.append(raw)
+    return raws
+
+
+def check_article(article: Path, root: Path) -> tuple[list[str], list[str]]:
+    """Return (fidelity suspects, evidence errors) for one article."""
+    text = article.read_text(encoding="utf-8")
+    wiki_dir = root / "wiki"
+    if raw_links_of(text):
+        raw_paths, errors = resolve_raws(article, text, root)
+    elif is_derived(article, text, wiki_dir):
+        targets, unresolved = wiki_links_of(article, text, wiki_dir)
+        errors = [f"unresolvable wiki link: {link}" for link in unresolved]
+        if not targets:
+            return [], errors + ["derived page links to no wiki articles"]
+        raw_paths = derived_raws(article, root, {article.resolve()})
+        if not raw_paths:
+            return [], errors + ["linked wiki articles provide no Raw evidence"]
+    else:
+        return [], ["article has no Raw field"]
+    raws = [source_content(path) for path in raw_paths]
     misses = []
     if raws:
         for candidate in extract_candidates(text):

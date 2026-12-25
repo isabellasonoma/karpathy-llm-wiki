@@ -14,6 +14,24 @@
 
 `karpathy-llm-wiki` packages [Karpathy's LLM Wiki idea](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f) into one installable [Agent Skills](https://agentskills.io) skill. Your coding agent ingests sources into `raw/`, compiles durable knowledge pages into `wiki/`, answers questions with citations, and lints the wiki for consistency.
 
+## About this fork
+
+This fork of [Astro-Han/karpathy-llm-wiki](https://github.com/Astro-Han/karpathy-llm-wiki) keeps its strict grounding and adds the parts of [Karpathy's gist](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f) the original leaves out:
+
+| Change | Why |
+|--------|-----|
+| **`WIKI.md`**: a per-wiki schema at the project root (purpose, key questions, scope, ingest style, local conventions). It overrides the skill's defaults, and the LLM proposes changes to it as the wiki is used (logged as `schema` entries). | The gist's schema is something "you and the LLM co-evolve over time". A fixed, installed `SKILL.md` can't do that, and editing it would be lost on reinstall. |
+| **`wiki/overview.md`**: a living synthesis organized around the key questions and updated when an ingest changes the picture. | The gist's "overview, a synthesis" that reflects everything read. |
+| **Entity articles**: people, organizations, products, places and datasets get their own page once mentioned in three or more articles, or when `WIKI.md` lists them. | The gist's entity pages, needed for book companions and people-heavy domains. |
+| **Living compiled answers**: a saved answer can be an ordinary article (Raw = the union of its sources' Raw) that cascade updates maintain, not only a frozen archive. Query offers to save new syntheses. | "Good answers can be filed back into the wiki", so explorations compound. |
+| **Derived-page evidence check**: archive pages and the overview are no longer exempt. The checker follows their links to wiki articles and greps those articles' raw files. | Saved answers and the overview were the one place an unsupported number could enter unchecked. |
+| **Claim spot-check in lint**: re-read the raw passages behind each article's key claims and report drifted meaning. Compile re-reads before characterizing a source. | The script checks literals; most summary errors are paraphrase drift. |
+| **Discuss ingest style** (opt-in via `WIKI.md`): takeaways and planned changes before compiling. The default ingest now always ends with takeaways. | The gist's "discusses key takeaways with you". |
+| **Scoped lint**: judgment checks cover pages changed since the last lint, plus their neighbours, unless a full lint is asked for. Mechanical checks still cover everything. | Keeps lint cost flat as the wiki grows. |
+| **Python 3.9 support** for `check_evidence.py`. | The stock macOS `python3` is 3.9, where the script failed to start. |
+
+Still deliberately absent, as upstream argues below: vector search, numeric confidence, source hashing. Also absent: YAML frontmatter (Dataview) and image handling, which would need a format change.
+
 ## What Is an LLM Wiki?
 
 An **LLM wiki** is a knowledge system where the LLM maintains structured wiki pages instead of re-searching raw documents on every question. New sources are compiled into durable markdown pages, cross-references are updated over time, and answers cite the wiki pages that already contain the synthesized knowledge.
@@ -50,7 +68,7 @@ See [examples/](examples/) for sample wiki pages, source files, and operation lo
 ## Install
 
 ```bash
-npx add-skill Astro-Han/karpathy-llm-wiki
+npx add-skill isabellasonoma/karpathy-llm-wiki
 ```
 
 Works with any tool that supports the [Agent Skills](https://agentskills.io) standard.
@@ -83,12 +101,14 @@ The core idea from Karpathy: the LLM maintains the wiki while the human focuses 
 
 ```text
 your-project/
+├── WIKI.md         ← This wiki's own schema: purpose, key questions, conventions
 ├── raw/            ← Immutable source material
 │   └── topic/
 │       └── 2026-04-03-source-article.md
 ├── wiki/           ← Compiled knowledge pages maintained by the LLM
 │   ├── topic/
 │   │   └── concept-name.md
+│   ├── overview.md ← Living synthesis, organized by key question
 │   ├── index.md    ← Global table of contents
 │   └── log.md      ← Append-only operation log
 ```
@@ -101,10 +121,10 @@ This skill follows the [agentskills.io](https://agentskills.io) open standard:
 
 | Tool | Install method |
 |------|----------------|
-| Claude Code | `npx add-skill Astro-Han/karpathy-llm-wiki` |
-| Cursor | `npx add-skill Astro-Han/karpathy-llm-wiki` |
+| Claude Code | `npx add-skill isabellasonoma/karpathy-llm-wiki` |
+| Cursor | `npx add-skill isabellasonoma/karpathy-llm-wiki` |
 | Codex CLI | Copy to `.agents/skills/karpathy-llm-wiki/` |
-| OpenCode | `npx add-skill Astro-Han/karpathy-llm-wiki` |
+| OpenCode | `npx add-skill isabellasonoma/karpathy-llm-wiki` |
 | Other tools | Copy `SKILL.md`, `references/`, and `scripts/` into the tool's skill directory |
 
 ## FAQ
